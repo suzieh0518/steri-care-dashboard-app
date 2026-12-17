@@ -421,7 +421,7 @@ select{background:var(--surface-2); color:var(--text-primary); border:1px solid 
     <div class="card" id="revenueNote" style="margin-bottom:28px;"></div>
 
     <div class="subsection-head"><span class="subsection-num">2</span><h3>세탁 매출</h3></div>
-    <p class="section-sub" style="margin:0 0 12px;">서비스매출 중 가운(렌탈가운·프로텍트커버)을 뺀 매출을 매출원별로 집계합니다. RAW에 새 매출원이 생기면 자동으로 추가됩니다.</p>
+    <p class="section-sub" style="margin:0 0 12px;">서비스매출 중 가운(렌탈가운·프로텍트커버)을 뺀 매출을 매출원별로 집계합니다(메디탁 제외). RAW에 새 매출원이 생기면 자동으로 추가됩니다.</p>
     <div class="card" id="laundrySnapshot" style="margin-bottom:16px;"></div>
     <div class="card" style="margin-bottom:16px;">
       <h3 style="font-size:13px;margin:0 0 8px;">매출원별 세탁매출 추이</h3>
@@ -2700,6 +2700,8 @@ function transformToData(lineItems, summaryMetrics){
   // (GOWN_ITEM_NAMES_LOCAL)을 뺀 나머지 전부를 상대거래처별로 합산한다. 매출원(병원) 목록을
   // 하드코딩하지 않으므로, RAW에 새 병원이 추가되면 업로드만으로 자동 반영된다.
   // (부천/인천세종병원은 결과적으로 '일반세탁물'만, 세탁 전용 병원은 매출 전체가 잡힘)
+  // 세탁매출 집계에서 일부러 빼는 매출원 (사용자 결정, 2026-12-17: 메디탁 제외)
+  const LAUNDRY_EXCLUDED_VENDORS = ["메디탁"];
   const isGownDetail = d => GOWN_ITEM_NAMES_LOCAL.some(nm => norm(d) === norm(nm));
   const laundryItems = {};
   rawItems.forEach(r => {
@@ -2707,6 +2709,7 @@ function transformToData(lineItems, summaryMetrics){
     if (isGownDetail(r.detail)) return;
     const vendor = (r.counterparty || '').trim();
     if (!vendor) return;
+    if (LAUNDRY_EXCLUDED_VENDORS.some(x => norm(x) === norm(vendor))) return;
     const i = idxOf(r.year, r.month);
     if (i < 0) return;
     if (!laundryItems[vendor]) laundryItems[vendor] = new Array(n).fill(0);
