@@ -421,7 +421,7 @@ select{background:var(--surface-2); color:var(--text-primary); border:1px solid 
     <div class="card" id="revenueNote" style="margin-bottom:28px;"></div>
 
     <div class="subsection-head"><span class="subsection-num">2</span><h3>세탁 매출</h3></div>
-    <p class="section-sub" style="margin:0 0 12px;">일반세탁물 매출 - 부천·인천세종병원은 일반세탁물만, 파주·일산중심재활·뉴고려병원은 매출 전체(어차피 일반세탁물뿐입니다).</p>
+    <p class="section-sub" style="margin:0 0 12px;">서비스매출 중 가운(렌탈가운·프로텍트커버)을 뺀 매출을 매출원별로 집계합니다. RAW에 새 매출원이 생기면 자동으로 추가됩니다.</p>
     <div class="card" id="laundrySnapshot" style="margin-bottom:16px;"></div>
     <div class="card" style="margin-bottom:16px;">
       <h3 style="font-size:13px;margin:0 0 8px;">매출원별 세탁매출 추이</h3>
@@ -2317,26 +2317,33 @@ function renderGownSnapshot(){
     '인천세종병원·부천세종병원 매출 합산액입니다.');
 }
 
-// ---------- tab 5: 세탁 매출 (일반세탁물 - 부천/인천세종병원은 일반세탁물만, 나머지 3개
-// 병원은 매출 전체가 일반세탁물뿐이라 그대로 사용) ----------
-const LAUNDRY_VENDORS = ["부천세종병원","인천세종병원","파주병원","일산중심재활병원","뉴고려병원"];
+// ---------- tab 5: 세탁 매출 (서비스매출 - 가운 품목, 매출원 자동 인식) ----------
+// 매출원 목록은 업로드된 데이터에서 자동으로 만든다(transformToData의 LAUNDRY_DATA.vendors).
+// 기존 병원은 색을 고정하고, 새로 생긴 매출원은 남는 색을 차례로 배정한다.
+// (--s2는 '세탁 매출 합계' 선 전용이라 제외)
 const LAUNDRY_VENDOR_COLORS = {
   "부천세종병원":"var(--s1)","인천세종병원":"var(--s3)","파주병원":"var(--s4)",
   "일산중심재활병원":"var(--s6)","뉴고려병원":"var(--s8)",
 };
+const LAUNDRY_EXTRA_COLORS = ["var(--s5)","var(--s7)","#7a8a99","#a0522d","#2f9fb3","#b5651d"];
+function laundryVendorColor(name){
+  if (LAUNDRY_VENDOR_COLORS[name]) return LAUNDRY_VENDOR_COLORS[name];
+  const extras = LAUNDRY_DATA.vendors.filter(v => !LAUNDRY_VENDOR_COLORS[v]);
+  return LAUNDRY_EXTRA_COLORS[extras.indexOf(name) % LAUNDRY_EXTRA_COLORS.length];
+}
 
 // 전체 합계를 가장 먼저, 크게 보여주고(.snapshot-top 재사용) 그 아래에 구성 병원별
 // 내역을 작게 배치한다 - "전체 세탁매출이 먼저 눈에 띄어야 한다"는 요청에 맞춤.
 function renderLaundrySnapshot(){
   renderRevenueBreakdownSnapshot('laundrySnapshot', '전체 세탁매출', LAUNDRY_DATA.total,
-    LAUNDRY_VENDORS.map(name => ({label:name, arr: LAUNDRY_DATA.items[name]})),
+    LAUNDRY_DATA.vendors.map(name => ({label:name, arr: LAUNDRY_DATA.items[name]})),
     '병원별 일반세탁물 매출입니다.');
 }
 
 function renderLaundryChart(){
   const n = ACTUAL_CUTOFF_IDX + 1;
   const labels = buildMonthLabels(n);
-  const series = LAUNDRY_VENDORS.map(name => ({name, color: LAUNDRY_VENDOR_COLORS[name], data: LAUNDRY_DATA.items[name].slice(0,n)}));
+  const series = LAUNDRY_DATA.vendors.map(name => ({name, color: laundryVendorColor(name), data: LAUNDRY_DATA.items[name].slice(0,n)}));
   series.push({name:'세탁 매출 합계', color:'var(--s2)', data: LAUNDRY_DATA.total.slice(0,n)});
   drawLineChart('chartLaundry', series, labels, {padL:64, ...chartHighlight()});
   renderLegend('legLaundry', series.map(s => ({name:s.name, color:s.color})));
@@ -2689,21 +2696,33 @@ function transformToData(lineItems, summaryMetrics){
   const gownTotal = new Array(n).fill(0);
   GOWN_ITEM_NAMES_LOCAL.forEach(nm => gownItems[nm].forEach((v,i) => { gownTotal[i] += v; }));
 
-  // laundry revenue tracking (tab 5, left side) - 부천/인천세종병원은 일반세탁물 상세내역만
-  // 골라내고, 나머지 3개 병원은 매출 자체가 일반세탁물뿐이라 그 거래처의 매출 전체를 쓴다.
-  const LAUNDRY_VENDORS_LOCAL = ["부천세종병원","인천세종병원","파주병원","일산중심재활병원","뉴고려병원"];
-  const FILTER_BY_DETAIL_VENDORS = new Set(["부천세종병원","인천세종병원"]);
+  // laundry revenue tracking (tab 5, left side) - 세탁매출 = 서비스매출 원장 행 중 가운 품목
+  // (GOWN_ITEM_NAMES_LOCAL)을 뺀 나머지 전부를 상대거래처별로 합산한다. 매출원(병원) 목록을
+  // 하드코딩하지 않으므로, RAW에 새 병원이 추가되면 업로드만으로 자동 반영된다.
+  // (부천/인천세종병원은 결과적으로 '일반세탁물'만, 세탁 전용 병원은 매출 전체가 잡힘)
+  const isGownDetail = d => GOWN_ITEM_NAMES_LOCAL.some(nm => norm(d) === norm(nm));
   const laundryItems = {};
-  LAUNDRY_VENDORS_LOCAL.forEach(v => { laundryItems[v] = new Array(n).fill(0); });
   rawItems.forEach(r => {
-    if (!LAUNDRY_VENDORS_LOCAL.includes(r.counterparty)) return;
-    if (FILTER_BY_DETAIL_VENDORS.has(r.counterparty) && norm(r.detail) !== '일반세탁물') return;
+    if (norm(r.category_mid) !== '서비스매출') return;
+    if (isGownDetail(r.detail)) return;
+    const vendor = (r.counterparty || '').trim();
+    if (!vendor) return;
     const i = idxOf(r.year, r.month);
     if (i < 0) return;
-    laundryItems[r.counterparty][i] += (r.amount || 0);
+    if (!laundryItems[vendor]) laundryItems[vendor] = new Array(n).fill(0);
+    laundryItems[vendor][i] += (r.amount || 0);
+  });
+  // 전 기간 0원인 매출원은 숨김. 기존 5개 병원은 원래 순서 유지, 신규 매출원은 최근 실적 큰 순.
+  const LAUNDRY_ORDER_HINT = ["부천세종병원","인천세종병원","파주병원","일산중심재활병원","뉴고려병원"];
+  const vendorTotal = v => laundryItems[v].reduce((a,b) => a + Math.abs(b), 0);
+  const recentTotal = v => laundryItems[v].slice(12).reduce((a,b) => a + b, 0);
+  const laundryVendors = Object.keys(laundryItems).filter(v => vendorTotal(v) > 0).sort((a,b) => {
+    const ia = LAUNDRY_ORDER_HINT.indexOf(a), ib = LAUNDRY_ORDER_HINT.indexOf(b);
+    if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    return recentTotal(b) - recentTotal(a);
   });
   const laundryTotal = new Array(n).fill(0);
-  LAUNDRY_VENDORS_LOCAL.forEach(v => laundryItems[v].forEach((val,i) => { laundryTotal[i] += val; }));
+  laundryVendors.forEach(v => laundryItems[v].forEach((val,i) => { laundryTotal[i] += val; }));
 
   return {
     DATA: {
@@ -2712,7 +2731,7 @@ function transformToData(lineItems, summaryMetrics){
     },
     DETAIL_DATA,
     GOWN_DATA: {items: gownItems, total: gownTotal, byVendor: gownByVendor},
-    LAUNDRY_DATA: {items: laundryItems, total: laundryTotal},
+    LAUNDRY_DATA: {items: laundryItems, total: laundryTotal, vendors: laundryVendors},
   };
 }
 
